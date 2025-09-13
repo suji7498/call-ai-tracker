@@ -1,0 +1,145 @@
+name: Build Multi-Platform Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build type'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+        - debug
+        - release
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        build-type: [debug, release]
+        
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Java JDK
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'zulu'
+        java-version: '17'
+        
+    - name: Setup Flutter SDK
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.24.0'
+        channel: 'stable'
+        cache: true
+        
+    - name: Create local.properties
+      run: |
+        echo "flutter.sdk=${FLUTTER_ROOT}" > android/local.properties
+        
+    - name: Get dependencies
+      run: flutter pub get
+      
+    - name: Verify Flutter installation
+      run: flutter doctor -v
+      
+    - name: Clean build
+      run: flutter clean
+      
+    - name: Build APK (${{ matrix.build-type }})
+      run: |
+        if [ "${{ matrix.build-type }}" == "release" ]; then
+          flutter build apk --release --split-per-abi
+        else
+          flutter build apk --debug
+        fi
+        
+    - name: List build outputs
+      run: |
+        echo "Build outputs:"
+        find build/app/outputs -name "*.apk" -type f
+        
+    - name: Upload APK artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: android-apk-${{ matrix.build-type }}
+        path: build/app/outputs/flutter-apk/*.apk
+        retention-days: 30
+        
+  create-release:
+    needs: build-android
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    
+    steps:
+    - name: Download all artifacts
+      uses: actions/download-artifact@v4
+      
+    - name: Display structure of downloaded files
+      run: ls -la
+      
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v1
+      with:
+        name: CallAI Tracker ${{ github.ref_name }}
+        body: |
+          # CallAI Tracker ${{ github.ref_name }}
+          
+          ## 📱 Android APK Downloads
+          
+          **Release builds** (recommended for production):
+          - `app-arm64-v8a-release.apk` - For 64-bit ARM devices (most modern phones)
+          - `app-armeabi-v7a-release.apk` - For 32-bit ARM devices (older phones)
+          - `app-x86_64-release.apk` - For x86_64 devices (emulators)
+          
+          **Debug build** (for testing):
+          - `app-debug.apk` - Universal debug build
+          
+          ## 🚀 Features
+          - ✅ **Call Detection** - Monitors incoming calls from unknown numbers
+          - ✅ **Webhook Integration** - Sends notifications to n8n, Zapier, etc.
+          - ✅ **Contact Checking** - Only notifies for unknown callers
+          - ✅ **Persistent Storage** - Settings saved across app restarts
+          - ✅ **Real-time Tracking** - Background service support
+          
+          ## 📋 Installation Instructions
+          
+          1. **Download the appropriate APK** for your device architecture
+          2. **Enable unknown sources** in Android Settings > Security
+          3. **Install the APK** by tapping on the downloaded file
+          4. **Grant permissions** when prompted (Phone, Contacts)
+          5. **Configure webhook URL** in app settings
+          
+          ## ⚙️ Setup
+          
+          1. Open the app and go to **Settings**
+          2. Enter your **webhook URL** (n8n endpoint)
+          3. **Enable call tracking** on the dashboard
+          4. Test with the **"🧪 Test"** button to verify webhook connectivity
+          
+          ## 🔧 Supported Webhook Services
+          - n8n workflows
+          - Zapier webhooks
+          - Make.com scenarios
+          - Custom HTTP endpoints
+          - RequestBin/Webhook.site (for testing)
+          
+          ---
+          
+          **Build Information:**
+          - Commit: ${{ github.sha }}
+          - Flutter Version: 3.24.0
+          - Built with GitHub Actions
+        files: |
+          android-apk-release/*.apk
+          android-apk-debug/*.apk
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
